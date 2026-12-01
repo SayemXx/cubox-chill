@@ -71,8 +71,9 @@ pub fn request(text: &str, path: &str) -> String {
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<Value, String> {
         init(path)?;
         let (rt, service) = ENGINE.get().ok_or("Engine unavailable")?;
-        let v = serde_json::from_str(text).map_err(|e| e.to_string())?;
-        rt.block_on(async { tokio::time::timeout(std::time::Duration::from_secs(75), execute(service, v)).await.map_err(|_| "Provider timed out. Try another server.".to_string())? })
+        let v: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
+        let seconds = if v["op"].as_str() == Some("details") { 30 } else { 75 };
+        rt.block_on(async { tokio::time::timeout(std::time::Duration::from_secs(seconds), execute(service, v)).await.map_err(|_| "Provider timed out. Check your network or try another source.".to_string())? })
     })).unwrap_or_else(|_| Err("Engine encountered an unexpected error".into()));
     match result {
         Ok(value) => json!({"ok":true,"data":value}).to_string(),

@@ -21,25 +21,12 @@ public class MainActivity extends Activity {
     final String[] providerNames={"MovieBox","4KHDHub","Dramachi","CircleFTP · BDIX","DhakaFlix · BDIX"};
     final String[] providerIds={"moviebox","fourkhdhub","dramachi","bdix_circleftp","bdix_dhakaflix"};
     final ExecutorService io=Executors.newFixedThreadPool(4);
+    final ExecutorService detailsIo=Executors.newSingleThreadExecutor();
+    Future<?> detailFuture;Runnable detailTimeout;int detailRequest;String pendingDetail="";
     final Handler main=new Handler(Looper.getMainLooper());
-    int remoteActivationKey=-1; boolean tvUi; LiveTv liveTv;
+    final RemoteConfirm remoteConfirm=new RemoteConfirm(); boolean tvUi; LiveTv liveTv;
     @Override public boolean dispatchKeyEvent(KeyEvent event){
-        int code=event.getKeyCode();
-        if(event.getAction()==KeyEvent.ACTION_UP&&code==remoteActivationKey){remoteActivationKey=-1;return true;}
-        if(tvUi&&TvSupport.confirmKey(code)){
-            View target=getCurrentFocus();
-            // Let editable fields keep their native IME/Enter behavior.
-            if(!(target instanceof EditText)){
-                while(target!=null&&!target.isClickable())target=target.getParent() instanceof View?(View)target.getParent():null;
-                if(target!=null&&target.isEnabled()&&target.isShown()){
-                    if(event.getAction()==KeyEvent.ACTION_DOWN){
-                        remoteActivationKey=code;
-                        if(event.getRepeatCount()==0)target.performClick();
-                        return true;
-                    }
-                }
-            }
-        }
+        if(remoteConfirm.dispatch(event,getCurrentFocus()))return true;
         return super.dispatchKeyEvent(event);
     }
     LinearLayout root,body,nav; String screen="browse",provider="moviebox",query="",filter="all"; int page=1,generation=0; JSONObject detail; JSONArray catalog=new JSONArray();
@@ -53,8 +40,8 @@ public class MainActivity extends Activity {
         checkInBackground();
     }
     @Override protected void onSaveInstanceState(Bundle out){out.putString("provider",provider);out.putString("query",query);super.onSaveInstanceState(out);}
-    @Override protected void onDestroy(){generation++;main.removeCallbacks(refreshDownloads);io.shutdownNow();super.onDestroy();}
-    @Override public void onBackPressed(){if(!screen.equals("browse"))showBrowse();else super.onBackPressed();}
+    @Override protected void onDestroy(){cancelDetails();detailsIo.shutdownNow();generation++;main.removeCallbacks(refreshDownloads);io.shutdownNow();super.onDestroy();}
+    @Override public void onBackPressed(){if(!pendingDetail.isEmpty()){cancelDetails();if(progress!=null)progress.setVisibility(View.GONE);if(status!=null)status.setText("Title loading canceled. Choose a title to try again.");return;}if(!screen.equals("browse"))showBrowse();else super.onBackPressed();}
     int dp(float n){return (int)(n*getResources().getDisplayMetrics().density+.5f);}
     GradientDrawable shape(int color,int radius){GradientDrawable d=new GradientDrawable();d.setColor(color);d.setCornerRadius(dp(radius));return d;}
     TextView text(String value,int size,int color){TextView t=new TextView(this);t.setText(value);t.setTextSize(TvSupport.enabled(this)?Math.max(16,size):size);t.setTextColor(color);t.setPadding(0,dp(5),0,dp(5));return t;}
@@ -64,7 +51,7 @@ public class MainActivity extends Activity {
     Button secondary(String value,Runnable action){Button b=button(value,action);b.setBackground(GlassTheme.action(this,12));return b;}
     int tvWidth(){return getResources().getConfiguration().screenWidthDp;}
     int tvHeight(){return getResources().getConfiguration().screenHeightDp;}
-    void tvShell(String tab){tvUi=true;
+    void tvShell(String tab){cancelDetails();tvUi=true;
         screen=tab;generation++;main.removeCallbacks(refreshDownloads);
         root=new LinearLayout(this);root.setOrientation(LinearLayout.HORIZONTAL);root.setBackground(GlassTheme.backdrop());setContentView(root);
         root.getViewTreeObserver().addOnGlobalLayoutListener(()->TvSupport.focus(root));
@@ -80,7 +67,7 @@ public class MainActivity extends Activity {
         LinearLayout page=column();root.addView(page,new LinearLayout.LayoutParams(0,-1,1));TextView title=heading("Cubox & Chill",22);GlassTheme.brand(title);title.setPadding(dp(28),dp(12),0,dp(12));title.setIncludeFontPadding(false);page.addView(title);
         ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);scroll.setClipToPadding(false);scroll.setVerticalScrollBarEnabled(false);body=column();body.setPadding(dp(28),dp(8),dp(28),dp(28));scroll.addView(body);page.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
     }
-    void shell(String tab){if(TvSupport.enabled(this)){tvShell(tab);return;}screen=tab;generation++;main.removeCallbacks(refreshDownloads);root=column();root.setBackground(GlassTheme.backdrop());setContentView(root);if(TvSupport.enabled(this))root.getViewTreeObserver().addOnGlobalLayoutListener(()->TvSupport.focus(root));
+    void shell(String tab){cancelDetails();if(TvSupport.enabled(this)){tvShell(tab);return;}screen=tab;generation++;main.removeCallbacks(refreshDownloads);root=column();root.setBackground(GlassTheme.backdrop());setContentView(root);if(TvSupport.enabled(this))root.getViewTreeObserver().addOnGlobalLayoutListener(()->TvSupport.focus(root));
         root.setOnApplyWindowInsetsListener((v,insets)->{root.setPadding(0,insets.getSystemWindowInsetTop(),0,insets.getSystemWindowInsetBottom());return insets.consumeSystemWindowInsets();});
         LinearLayout brand=new LinearLayout(this);brand.setPadding(dp(20),dp(4),dp(20),dp(4));brand.setGravity(Gravity.CENTER_VERTICAL);brand.setBackground(GlassTheme.panel(this,0));
         TextView logo=heading("Cubox & Chill",24);GlassTheme.brand(logo);logo.setLetterSpacing(-.05f);logo.setGravity(Gravity.CENTER_VERTICAL);logo.setIncludeFontPadding(false);logo.setPadding(0,0,0,0);brand.addView(logo,new LinearLayout.LayoutParams(0,dp(52),1));
@@ -124,7 +111,7 @@ public class MainActivity extends Activity {
     void renderFilters(LinearLayout row){row.removeAllViews();String[] labels={"For you","Movies","Series"},ids={"all","movie","series"};for(int i=0;i<ids.length;i++){final String id=ids[i];row.addView(chip(labels[i],filter.equals(id),()->{filter=id;renderFilters(row);if(catalog.length()>0)renderCatalog();}));}}
     void renderSources(LinearLayout row){row.removeAllViews();for(int i=0;i<providerIds.length;i++){final String id=providerIds[i];TextView source=chip(providerNames[i],provider.equals(id),()->{if(provider.equals(id))return;provider=id;query=search.getText().toString().trim();catalog=new JSONArray();page=1;renderSources(row);loadCatalog(false);});if(provider.equals(id)){source.setBackground(GlassTheme.accent(this,20));source.setTextColor(INK);}row.addView(source);}}
     void loadCatalog(boolean append){loadCatalog(append,false);}
-    void loadCatalog(boolean append,boolean force){generation++;String current=provider;String q=query;int requestedPage=page;
+    void loadCatalog(boolean append,boolean force){cancelDetails();generation++;String current=provider;String q=query;int requestedPage=page;
         if(!append&&(!force||catalog.length()==0)){results.removeAllViews();results.addView(hero(null,false));}
         if(q.isEmpty()&&!current.equals("moviebox")){progress.setVisibility(View.GONE);status.setText(current.startsWith("bdix")?"BDIX access requires a supported ISP. Search a title to begin.":"Search a title to explore this source.");return;}
         if(append||force){fetchCatalog(current,q,requestedPage,append);return;}
@@ -149,9 +136,24 @@ public class MainActivity extends Activity {
     View poster(JSONObject item){LinearLayout tile=column();LinearLayout.LayoutParams tp=new LinearLayout.LayoutParams(dp(TvSupport.enabled(this)?TvLayout.poster(tvWidth(),tvHeight()):126),-2);tp.setMargins(0,0,dp(10),dp(18));tile.setLayoutParams(tp);FrameLayout cover=new FrameLayout(this);cover.setBackground(GlassTheme.panel(this,12));cover.setClipToOutline(true);tile.addView(cover,new LinearLayout.LayoutParams(-1,dp(TvSupport.enabled(this)?Math.round(TvLayout.poster(tvWidth(),tvHeight())*1.48f):184)));
         TextView fallback=heading(item.optString("title"),17);fallback.setGravity(Gravity.CENTER);fallback.setTextColor(0xff777777);fallback.setPadding(dp(12),dp(12),dp(12),dp(12));fallback.setMaxLines(5);fallback.setEllipsize(android.text.TextUtils.TruncateAt.END);cover.addView(fallback,new FrameLayout.LayoutParams(-1,-1));cover.addView(artwork(item),new FrameLayout.LayoutParams(-1,-1));
         TextView mark=heading("C",17);mark.setTextColor(ACCENT);mark.setShadowLayer(dp(3),0,0,Color.BLACK);FrameLayout.LayoutParams mp=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.START);mp.setMargins(dp(8),dp(2),0,0);cover.addView(mark,mp);
-        TextView title=heading(item.optString("title"),12);title.setMaxLines(2);title.setEllipsize(android.text.TextUtils.TruncateAt.END);title.setPadding(dp(2),dp(8),dp(2),0);tile.addView(title);tile.addView(text(Engine.str(item,"year"),10,MUTED));tile.setContentDescription(item.optString("title")+", "+Engine.str(item,"year")+". Open details");tile.setOnClickListener(v->loadDetail(item));return tile;
+        TextView title=heading(item.optString("title"),12);title.setMaxLines(2);title.setEllipsize(android.text.TextUtils.TruncateAt.END);title.setPadding(dp(2),dp(8),dp(2),0);tile.addView(title);tile.addView(text(Engine.str(item,"year"),10,MUTED));tile.setContentDescription(item.optString("title")+", "+Engine.str(item,"year")+". Open details");tile.setDescendantFocusability(android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS);tile.setFocusable(true);tile.setOnClickListener(v->loadDetail(item));return tile;
     }
-    void loadDetail(JSONObject item){JSONObject id=item.optJSONObject("id");if(id==null)return;busy("Loading title…");task(()->Engine.request(this,Engine.json("op","details","provider",id.optString("provider"),"id",id.optString("value"))),v->{detail=(JSONObject)v;showDetail();});}
+    void cancelDetails(){detailRequest++;pendingDetail="";if(detailTimeout!=null)main.removeCallbacks(detailTimeout);detailTimeout=null;if(detailFuture!=null)detailFuture.cancel(true);detailFuture=null;}
+    boolean detailCurrent(int request,int screenToken){return request==detailRequest&&generation==screenToken&&!isFinishing()&&!isDestroyed();}
+    void detailFailure(JSONObject item,String message){cancelDetails();if(progress!=null)progress.setVisibility(View.GONE);if(status!=null)status.setText("Could not load this title. Retry or choose another source.");new FrostedDialog(this).setTitle("Title could not load").setMessage(message).setPositiveButton("Retry",(d,w)->loadDetail(item)).setNegativeButton("Back to browse",null).show();}
+    void loadDetail(JSONObject item){
+        JSONObject id=item.optJSONObject("id");if(id==null){error("This title has no provider ID. Refresh the list and try again.");return;}
+        String requestKey=id.optString("provider")+":"+id.optString("value");if(requestKey.equals(pendingDetail))return;
+        cancelDetails();pendingDetail=requestKey;final int request=detailRequest,screenToken=generation;
+        busy("Loading title…");
+        detailTimeout=()->{if(detailCurrent(request,screenToken))detailFailure(item,"The provider did not respond in time. Check the TV's internet connection or choose another source.");};
+        main.postDelayed(detailTimeout,35000);
+        // Keep title selection independent of slow homepage/playlist work.
+        detailFuture=detailsIo.submit(()->{try{
+            JSONObject loaded=(JSONObject)Engine.request(this,Engine.json("op","details","provider",id.optString("provider"),"id",id.optString("value")));
+            main.post(()->{if(detailCurrent(request,screenToken)){cancelDetails();detail=loaded;showDetail();}});
+        }catch(Exception e){main.post(()->{if(detailCurrent(request,screenToken))detailFailure(item,e.getMessage()==null?"Provider unavailable. Try another source.":e.getMessage());});}});
+    }
     void showDetail(){shell("detail");body.addView(text("‹  Back to browse",13,INK));body.getChildAt(0).setOnClickListener(v->showBrowse());body.addView(hero(detail,true));JSONArray genres=detail.optJSONArray("genres");if(genres!=null){List<String> labels=new ArrayList<>();for(int i=0;i<genres.length();i++)labels.add(genres.optString(i));body.addView(text(String.join("  ·  ",labels),12,MUTED));}body.addView(text(Engine.str(detail,"description"),14,0xffdddddd));
         JSONObject baseId=detail.optJSONObject("id");final String[] selectedId={baseId.optString("value")};
         JSONArray dubs=detail.optJSONArray("dubs");if(dubs!=null&&dubs.length()>1){body.addView(heading("Audio / edition",18));String[] labels=new String[dubs.length()];for(int i=0;i<labels.length;i++)labels[i]=dubs.optJSONObject(i).optString("label");Spinner spin=new Spinner(this);spin.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,labels));body.addView(spin);spin.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){public void onNothingSelected(android.widget.AdapterView<?> p){}public void onItemSelected(android.widget.AdapterView<?> p,View v,int pos,long id){selectedId[0]=dubs.optJSONObject(pos).optString("subject_id");}});}

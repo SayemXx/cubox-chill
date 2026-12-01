@@ -53,6 +53,12 @@ final class GlassTheme {
         d.setColors(new int[]{0xb8b93246,0x90500e1b,0xc0250b12});
         return d;
     }
+    /** Neutral glass for video controls: retain black/gray surfaces and existing icon colors. */
+    static GradientDrawable playerPanel(Context context,int radius){
+        GradientDrawable surface=panel(context,radius);
+        surface.setColors(new int[]{0x99404040,0xb81c1c1c,0xc0000000});
+        return surface;
+    }
     static Drawable primary(Context context,int radius){
         return new RippleDrawable(ColorStateList.valueOf(0x38ffffff),accent(context,radius),null);
     }

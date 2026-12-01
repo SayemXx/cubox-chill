@@ -24,7 +24,7 @@ final class TvSupport {
         if(event.getAction()==KeyEvent.ACTION_UP){view.setPressed(false);return true;}
         return false;
     }
-    static boolean enabled(Context c){UiModeManager m=(UiModeManager)c.getSystemService(Context.UI_MODE_SERVICE);return m!=null&&m.getCurrentModeType()==Configuration.UI_MODE_TYPE_TELEVISION;}
+    static boolean enabled(Context c){UiModeManager m=(UiModeManager)c.getSystemService(Context.UI_MODE_SERVICE);return (m!=null&&m.getCurrentModeType()==Configuration.UI_MODE_TYPE_TELEVISION)||c.getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK);}
     static void focus(View view){
         if(view.isClickable()){
             view.setFocusable(true);

@@ -54,7 +54,7 @@ impl MovieBoxClient {
     pub fn new() -> Self {
         let client = crate::net::http_client_builder()
             .timeout(std::time::Duration::from_secs(12))
-            .connect_timeout(std::time::Duration::from_secs(3))
+            .connect_timeout(std::time::Duration::from_secs(8))
             .tcp_keepalive(std::time::Duration::from_secs(30))
             .pool_idle_timeout(std::time::Duration::from_secs(90))
             .pool_max_idle_per_host(4)

@@ -69,6 +69,31 @@ fn build_resolver() -> TokioResolver {
 
 impl Resolve for FallbackResolver {
     fn resolve(&self, name: Name) -> Resolving {
+        #[cfg(target_os = "android")]
+        {
+            // Android's active-network DNS is served by netd, not /etc/resolv.conf.
+            // Use libc/getaddrinfo through Tokio before trying public DNS servers.
+            return Box::pin(async move {
+                if let Ok(Ok(addresses)) = tokio::time::timeout(
+                    std::time::Duration::from_secs(2),
+                    tokio::net::lookup_host((name.as_str(), 0)),
+                ).await {
+                    let addresses: Vec<SocketAddr> = addresses.collect();
+                    if !addresses.is_empty() {
+                        let addrs: Addrs = Box::new(addresses.into_iter());
+                        return Ok(addrs);
+                    }
+                }
+                let lookup = tokio::time::timeout(
+                    std::time::Duration::from_secs(4),
+                    FALLBACK_RESOLVER.lookup_ip(name.as_str()),
+                ).await.map_err(|_| std::io::Error::new(std::io::ErrorKind::TimedOut, "DNS lookup timed out"))??;
+                let addrs: Addrs = Box::new(lookup.into_iter().map(|address| SocketAddr::new(address, 0)));
+                Ok(addrs)
+            });
+        }
+        #[cfg(not(target_os = "android"))]
+        {
         let primary = Arc::clone(&GLOBAL_RESOLVER);
         let fallback = Arc::clone(&FALLBACK_RESOLVER);
         Box::pin(async move {
@@ -106,6 +131,7 @@ impl Resolve for FallbackResolver {
                 }
             }
         })
+        }
     }
 }
 

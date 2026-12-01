@@ -21,6 +21,7 @@ import java.util.*;
 @androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class)
 public class PlayerActivity extends Activity {
     ExoPlayer player; PlayerView view; JSONObject source; String key; long position;
+    final RemoteConfirm remoteConfirm=new RemoteConfirm();int transportKey=-1;
     boolean live=false; int liveRetries=0;
     final Runnable reconnectLive=()->{if(player!=null&&live&&!isFinishing()){player.seekToDefaultPosition();player.prepare();player.play();}};
     boolean playWhenReady=true,locked=false; float speed=1f,subtitleSize=.0533f;
@@ -52,20 +53,24 @@ public class PlayerActivity extends Activity {
         View content=view.findViewById(androidx.media3.ui.R.id.exo_content_frame);if(content!=null)content.setBackgroundColor(Color.BLACK);
         if(view.getSubtitleView()!=null)view.getSubtitleView().setFractionalTextSize(subtitleSize);
         root.addView(view,new FrameLayout.LayoutParams(-1,-1));
-        // Keep the classic player layout; use the app's themed, blur-capable dialogs for menus.
+        // Glass is bounded to controls; the video and unused space stay unchanged.
+        View centerControls=view.findViewById(androidx.media3.ui.R.id.exo_center_controls);
+        if(centerControls!=null)centerControls.setBackground(GlassTheme.playerPanel(this,28));
+        View bottomControls=view.findViewById(androidx.media3.ui.R.id.exo_bottom_bar);
+        if(bottomControls!=null)bottomControls.setBackground(GlassTheme.playerPanel(this,16));
         View settingsButton=view.findViewById(androidx.media3.ui.R.id.exo_settings);
         if(settingsButton!=null)settingsButton.setOnClickListener(v->settings());
         View subtitleButton=view.findViewById(androidx.media3.ui.R.id.exo_subtitle);
         if(subtitleButton!=null)subtitleButton.setOnClickListener(v->chooseTrack(C.TRACK_TYPE_TEXT));
 
-        toolbar=new LinearLayout(this);toolbar.setGravity(Gravity.CENTER_VERTICAL);toolbar.setPadding(dp(8),dp(6),dp(8),dp(6));toolbar.setBackgroundColor(0xb8000000);
+        toolbar=new LinearLayout(this);toolbar.setGravity(Gravity.CENTER_VERTICAL);toolbar.setPadding(dp(8),dp(6),dp(8),dp(6));toolbar.setBackground(GlassTheme.playerPanel(this,24));
         toolbar.addView(control("‹","Back to title",this::finish),new LinearLayout.LayoutParams(dp(44),dp(44)));
         TextView title=new TextView(this);title.setText(getIntent().getStringExtra("title"));title.setTextSize(14);title.setTextColor(Color.WHITE);title.setTypeface(Typeface.DEFAULT,Typeface.BOLD);title.setMaxLines(1);title.setEllipsize(android.text.TextUtils.TruncateAt.END);toolbar.addView(title,new LinearLayout.LayoutParams(0,-2,1));
         if(live)toolbar.addView(control("LIVE","Return to live edge",()->{if(player!=null)player.seekToDefaultPosition();}),new LinearLayout.LayoutParams(dp(48),dp(44)));
         toolbar.addView(control("Fit","Change video size",this::chooseFit),new LinearLayout.LayoutParams(dp(48),dp(44)));
         toolbar.addView(control("⋮","Player settings",this::settings),new LinearLayout.LayoutParams(dp(44),dp(44)));
-        root.addView(toolbar,new FrameLayout.LayoutParams(-1,-2,Gravity.TOP));
-        unlock=control("Unlock","Unlock player controls",()->setLocked(false));unlock.setBackgroundColor(0xcc202020);FrameLayout.LayoutParams up=new FrameLayout.LayoutParams(dp(82),dp(44),Gravity.TOP|Gravity.END);up.setMargins(0,dp(8),dp(12),0);root.addView(unlock,up);
+        FrameLayout.LayoutParams toolbarParams=new FrameLayout.LayoutParams(-1,-2,Gravity.TOP);toolbarParams.setMargins(dp(8),dp(8),dp(8),0);root.addView(toolbar,toolbarParams);
+        unlock=control("Unlock","Unlock player controls",()->setLocked(false));unlock.setBackground(GlassTheme.playerPanel(this,22));FrameLayout.LayoutParams up=new FrameLayout.LayoutParams(dp(82),dp(44),Gravity.TOP|Gravity.END);up.setMargins(0,dp(8),dp(12),0);root.addView(unlock,up);
         view.setControllerVisibilityListener((PlayerView.ControllerVisibilityListener)visibility->{if(!locked&&!isInPictureInPictureMode())toolbar.setVisibility(visibility);if(TvSupport.enabled(this)){if(visibility==View.VISIBLE)focusPlaybackControl();else {root.clearFocus();root.requestFocus();}}});
         gestureHud=new TextView(this);gestureHud.setGravity(Gravity.CENTER);gestureHud.setTextColor(Color.WHITE);gestureHud.setTextSize(21);gestureHud.setTypeface(Typeface.DEFAULT,Typeface.BOLD);gestureHud.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);android.graphics.drawable.GradientDrawable bubble=new android.graphics.drawable.GradientDrawable();bubble.setColor(0xb8202020);bubble.setCornerRadius(dp(80));gestureHud.setBackground(bubble);gestureHud.setVisibility(View.GONE);root.addView(gestureHud,new FrameLayout.LayoutParams(dp(150),dp(150),Gravity.CENTER));
         audio=(android.media.AudioManager)getSystemService(AUDIO_SERVICE);installGestures();setContentView(root);setLocked(locked);if(TvSupport.enabled(this)){root.setFocusable(true);root.setFocusableInTouchMode(true);root.getViewTreeObserver().addOnGlobalLayoutListener(()->{TvSupport.focus(toolbar);TvSupport.focus(unlock);});focusPlaybackControl();}
@@ -124,9 +129,11 @@ public class PlayerActivity extends Activity {
         }
     });}
     @Override public boolean dispatchKeyEvent(KeyEvent event){
+        if(event.getAction()==KeyEvent.ACTION_UP&&event.getKeyCode()==transportKey){transportKey=-1;return true;}
+        if(TvSupport.enabled(this)&&remoteConfirm.dispatch(event,getCurrentFocus()))return true;
         if(TvSupport.enabled(this)&&player!=null&&!locked&&event.getAction()==KeyEvent.ACTION_DOWN){
             int key=event.getKeyCode();
-            if(key==KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE||(key==KeyEvent.KEYCODE_DPAD_CENTER&&!view.isControllerFullyVisible())){if(player.isPlaying())player.pause();else player.play();return true;}
+            if(key==KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE||(TvSupport.confirmKey(key)&&!view.isControllerFullyVisible())){transportKey=key;if(event.getRepeatCount()==0){if(player.isPlaying())player.pause();else player.play();}return true;}
             if(key==KeyEvent.KEYCODE_MEDIA_PLAY){player.play();return true;}
             if(key==KeyEvent.KEYCODE_MEDIA_PAUSE){player.pause();return true;}
             if(key==KeyEvent.KEYCODE_MENU){settings();return true;}
