@@ -85,6 +85,7 @@ public class PlayerActivity extends Activity {
         button.setContentDescription(next?"Next episode":"Previous episode");
         button.setBackgroundColor(Color.TRANSPARENT);
         button.setOnClickListener(v->openEpisode(next?1:-1,false));
+        if(TvSupport.enabled(this))TvSupport.focus(button);
         return button;
     }
     void installEpisodeButtons(){
