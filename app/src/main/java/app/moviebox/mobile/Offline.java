@@ -58,8 +58,20 @@ final class Offline {
         return b.build();
     }
     static DataSource.Factory playbackFactory(JSONObject source, boolean offlineOnly) {
-        HttpDataSource.Factory network=new DefaultHttpDataSource.Factory().setUserAgent("cubox-chill/0.1.0").setDefaultRequestProperties(headers(source)).setAllowCrossProtocolRedirects(true);
-        return new CacheDataSource.Factory().setCache(cache).setUpstreamDataSourceFactory(offlineOnly?null:new DefaultDataSource.Factory(context,network)).setCacheWriteDataSinkFactory(null);
+        Map<String,String> requestHeaders = headers(source);
+        String agent = "cubox-chill/0.1.0";
+        if ("fourkhdhub".equalsIgnoreCase(source.optString("provider"))) {
+            // Match the resolver probe. Media3 overrides Range for nonzero seeks.
+            for (String name : new ArrayList<>(requestHeaders.keySet())) {
+                if (name.equalsIgnoreCase("User-Agent")) agent = requestHeaders.remove(name);
+            }
+            if (!source.optBoolean("rangeVerified")) requestHeaders.put("Range", "bytes=0-");
+        }
+        HttpDataSource.Factory network=new DefaultHttpDataSource.Factory().setUserAgent(agent)
+                .setDefaultRequestProperties(requestHeaders).setAllowCrossProtocolRedirects(true);
+        DataSource.Factory cached=new CacheDataSource.Factory().setCache(cache)
+            .setUpstreamDataSourceFactory(offlineOnly?null:network).setCacheWriteDataSinkFactory(null);
+        return new DefaultDataSource.Factory(context,cached);
     }
     interface Result { void complete(String error); }
     static void enqueue(Context c, JSONObject source, String title, String id, Result result) {
@@ -71,6 +83,7 @@ final class Offline {
                 try {
                     int height=source.optInt("max_height",1080);
                     TrackSelectionParameters params=new TrackSelectionParameters.Builder(c)
+                            .setPreferredAudioLanguages("hi","en").setTrackTypeDisabled(C.TRACK_TYPE_TEXT,true)
                             .setMaxVideoSize(Integer.MAX_VALUE,height>0?height:1080).build();
                     if(tracksInfoAvailable) {
                         for(int period=0;period<h.getPeriodCount();period++) {
