@@ -1,4 +1,4 @@
-use moviebox_tui::{service::MovieBoxService, providers::{ProviderKind, ReleaseProvider, Release, PlaybackSource, ResolutionIntent}};
+use moviebox_tui::{service::MovieBoxService, providers::{ProviderKind, Release, PlaybackSource, ResolutionIntent}};
 use serde_json::{Value, json};
 use std::sync::{OnceLock, Mutex};
 
@@ -30,14 +30,7 @@ async fn execute(s: &MovieBoxService, v: Value) -> Result<Value, String> {
         "search" => s.search_typed(provider, v["query"].as_str().unwrap_or(""), v["page"].as_u64().unwrap_or(1) as usize).await.map(|items| json!(items)).map_err(|e| e.user_message(provider)),
         "details" => s.details_typed(provider, id).await.map(|x| json!(x)).map_err(|e| e.user_message(provider)),
         "releases" => {
-            let result = match provider {
-                ProviderKind::MovieBox => s.client.episode_streams(id, se, ep).await,
-                ProviderKind::FourKHdHub => ReleaseProvider::episode_streams(s.fourk_client.as_ref().ok_or("4KHDHub unavailable")?, id, se, ep).await,
-                ProviderKind::Dramachi => ReleaseProvider::episode_streams(&s.dramachi_client, id, se, ep).await,
-                ProviderKind::BdixCircleFtp => s.circleftp_client.episode_streams(id, se, ep).await,
-                ProviderKind::BdixDhakaFlix => s.dhakaflix_client.episode_streams(id, se, ep).await,
-                ProviderKind::Addons => return Err("Add-on configuration is not enabled in this mobile version".into()),
-            };
+            let result = s.episode_streams(provider, id, se, ep).await;
             result.map(|mut releases| {
                 if provider == ProviderKind::MovieBox {
                     let fallback = releases.iter().find_map(|r| r.resource_id.clone().filter(|id| !id.is_empty()));
@@ -55,7 +48,7 @@ async fn execute(s: &MovieBoxService, v: Value) -> Result<Value, String> {
             release.mirrors = vec![mirror.clone()];
             let source = if release.provider == ProviderKind::FourKHdHub {
                 let intent = if v["download"].as_bool().unwrap_or(false) { ResolutionIntent::Download } else { ResolutionIntent::Playback };
-                s.fourk_client.as_ref().ok_or("4KHDHub unavailable")?.resolve_release(&release, intent).await.map_err(|e| e.to_string())?
+                s.resolve_fourk_release(&release, intent).await.map_err(|e| e.to_string())?
             } else {
                 PlaybackSource { provider: release.provider, url: mirror.resolver_url, headers: mirror.headers, subtitle: None, source_label: mirror.label, max_height: Some(release.resolution_u64()) }
             };
